@@ -1,0 +1,18 @@
+# Виртуальное окружение
+.venv/
+
+# Кеш Python и pytest
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Результаты прогонов и отчёты
+allure-results/
+allure-report/
+
+# Диагностические скриншоты
+screenshot_*.png
+
+# Локальные заметки и служебные файлы
+check.png
+.env
