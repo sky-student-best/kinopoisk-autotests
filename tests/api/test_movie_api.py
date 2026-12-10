@@ -1,72 +1,106 @@
+from typing import Any
+
 import allure
 import pytest
-import requests
+
+from api.client import ApiClient
+
+pytestmark = [pytest.mark.api, pytest.mark.regress]
+
+SEARCH_PATH: str = "/v1.4/movie/search"
+MOVIE_PATH: str = "/v1.4/movie"
 
 
-@allure.feature("API kinopoisk.dev")
+@allure.epic("API kinopoisk.dev")
+@allure.feature("Поиск и карточки фильмов")
 class TestMovieApi:
     """Автотесты по кейсам АК-1..АК-6."""
 
-    def test_search_by_name(self, session: requests.Session) -> None:
-        """АК-1: поиск по названию."""
-        resp = session.get(
-            f"{session.base}/v1.4/movie/search",  # type: ignore[attr-defined]
-            params={"query": "Интерстеллар", "limit": 1},
-            timeout=10,
-        )
-        body = resp.json()
-        assert resp.status_code == 200
-        assert "Интерстеллар" in body["docs"][0]["name"]
-        assert "year" in body["docs"][0]
+    @allure.title("АК-1: поиск по названию находит фильм '{query}'")
+    @allure.severity(allure.severity_level.CRITICAL)
+    def test_search_by_name(self, client: ApiClient) -> None:
+        query = "Интерстеллар"
+        response = client.get(SEARCH_PATH, params={"query": query, "limit": 1})
+        body: dict[str, Any] = response.json()
 
-    def test_search_unknown_name(self, session: requests.Session) -> None:
-        """АК-2: несуществующее название — пустой результат."""
-        resp = session.get(
-            f"{session.base}/v1.4/movie/search",  # type: ignore[attr-defined]
-            params={"query": "qwertyzxc123456789"},
-            timeout=10,
-        )
-        body = resp.json()
-        assert resp.status_code == 200
-        assert body["docs"] == []
+        assert response.status_code == 200, \
+            f"Ожидался 200, получен {response.status_code}: {response.text[:200]}"
+        docs: list[dict[str, Any]] = body["docs"]
+        assert len(docs) == 1, f"Ожидался один результат, получено: {len(docs)}"
+        names: list[str] = [
+            (docs[0].get("name") or "") + (docs[0].get("alternativeName") or "")
+        ]
+        assert any(query in n for n in names), \
+            f"В выдаче нет '{query}': {docs[0].get('name')}"
+        assert docs[0].get("year") is not None, "У фильма не заполнен год"
 
-    def test_get_by_valid_id(self, session: requests.Session) -> None:
-        """АК-3: фильм по валидному ID."""
-        resp = session.get(
-            f"{session.base}/v1.4/movie/258687",  # type: ignore[attr-defined]
-            timeout=10,
+    @allure.title("АК-2: несуществующее название — пустой результат")
+    @allure.severity(allure.severity_level.MINOR)
+    def test_search_unknown_name(self, client: ApiClient) -> None:
+        response = client.get(
+            SEARCH_PATH, params={"query": "qwertyzxc123456789", "limit": 10}
         )
-        movie = resp.json()
-        assert resp.status_code == 200
-        assert isinstance(movie["name"], str)
-        assert movie["year"] is not None
-        assert "rating" in movie
+        body: dict[str, Any] = response.json()
 
-    def test_get_by_invalid_id(self, session: requests.Session) -> None:
-        """АК-4: несуществующий ID — ошибка клиента, не падение сервиса."""
-        resp = session.get(
-            f"{session.base}/v1.4/movie/999999999999",  # type: ignore[attr-defined]
-            timeout=10,
+        assert response.status_code == 200, \
+            f"Ожидался 200, получен {response.status_code}"
+        assert body["docs"] == [], \
+            f"Ожидался пустой список, получено: {len(body['docs'])} документов"
+
+    @allure.title("АК-3: фильм по валидному ID возвращает полные данные")
+    @allure.severity(allure.severity_level.CRITICAL)
+    def test_get_by_valid_id(self, client: ApiClient) -> None:
+        response = client.get(f"{MOVIE_PATH}/258687")
+        movie: dict[str, Any] = response.json()
+
+        assert response.status_code == 200, \
+            f"Ожидался 200, получен {response.status_code}"
+        assert isinstance(movie.get("name"), str) and movie["name"], \
+            f"Имя фильма не строка или пустое: {movie.get('name')}"
+        assert movie.get("year") is not None, "Год не заполнен"
+        assert movie.get("id") == 258687, \
+            f"Вернулся другой фильм: id={movie.get('id')}"
+
+    @allure.title("АК-4: несуществующий ID — {status_code}, а не падение сервиса")
+    @allure.severity(allure.severity_level.NORMAL)
+    @pytest.mark.parametrize(
+        ("invalid_id", "status_code"),
+        [
+            pytest.param(999999999999, 400, id="несуществующий id"),
+            pytest.param(-1, 400, id="отрицательный id"),
+        ],
+    )
+    def test_get_by_invalid_id(
+        self, client: ApiClient, invalid_id: int, status_code: int
+    ) -> None:
+        response = client.get(f"{MOVIE_PATH}/{invalid_id}")
+        assert response.status_code == status_code, \
+            f"Ожидался {status_code}, получен {response.status_code}"
+        body: dict[str, Any] = response.json()
+        assert body, f"Тело ошибки пустое: {response.text[:200]}"
+
+    @allure.title("АК-5: фильтр по жанру возвращает только этот жанр")
+    @allure.severity(allure.severity_level.CRITICAL)
+    def test_filter_by_genre(self, client: ApiClient) -> None:
+        genre = "комедия"
+        response = client.get(
+            MOVIE_PATH, params={"genres.name": genre, "limit": 10}
         )
-        assert resp.status_code in (400, 404)
-        body = resp.json()
-        assert "message" in body or "error" in str(body)
+        body: dict[str, Any] = response.json()
+        docs: list[dict[str, Any]] = body["docs"]
 
-    def test_filter_by_genre(self, session: requests.Session) -> None:
-        """АК-5: фильтр по жанру."""
-        resp = session.get(
-            f"{session.base}/v1.4/movie",  # type: ignore[attr-defined]
-            params={"genres.name": "комедия", "limit": 10},
-            timeout=10,
-        )
-        body = resp.json()
-        assert resp.status_code == 200
-        assert len(body["docs"]) <= 10
-        for movie in body["docs"]:
-            assert "комедия" in [g["name"] for g in movie["genres"]]
+        assert response.status_code == 200, \
+            f"Ожидался 200, получен {response.status_code}"
+        assert 0 < len(docs) <= 10, \
+            f"Ожидалось от 1 до 10 фильмов, получено: {len(docs)}"
+        for movie in docs:
+            movie_genres: list[str] = [g["name"] for g in movie["genres"]]
+            assert genre in movie_genres, \
+                f"Фильм id={movie.get('id')} без жанра '{genre}': {movie_genres}"
 
-    def test_no_auth_key(self, session: requests.Session) -> None:
-        """АК-6: запрос без ключа."""
-        url = f"{session.base}/v1.4/movie/258687"  # type: ignore[attr-defined]
-        resp = requests.get(url, timeout=10)  # без заголовка X-API-KEY
-        assert resp.status_code in (401, 403)
+    @allure.title("АК-6: запрос без ключа — 401/403")
+    @allure.severity(allure.severity_level.CRITICAL)
+    def test_no_auth_key(self, client: ApiClient) -> None:
+        response = client.get_without_auth(f"{MOVIE_PATH}/258687")
+        assert response.status_code in (401, 403), \
+            f"Без ключа ожидался 401/403, получен {response.status_code}"

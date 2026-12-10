@@ -1,21 +1,20 @@
 import pytest
-import requests
 from playwright.sync_api import Page
 
+from api.client import ApiClient
 from config.settings import BASE_URL, TOKEN
 
 
 @pytest.fixture
-def session() -> requests.Session:
-    s = requests.Session()
-    s.headers.update({"X-API-KEY": TOKEN, "Accept": "application/json"})
-    s.base = BASE_URL  # type: ignore[attr-defined]
-    yield s
-    s.close()
+def client() -> ApiClient:
+    """Фикстура API-клиента для kinopoisk.dev."""
+    api_client: ApiClient = ApiClient(base_url=BASE_URL, token=TOKEN)
+    yield api_client
+    api_client.close()
 
 
 @pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport(item, call):
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo) -> None:
     """Сохраняет результат теста, чтобы фикстура могла узнать о падении."""
     outcome = yield
     rep = outcome.get_result()
@@ -23,7 +22,7 @@ def pytest_runtest_makereport(item, call):
 
 
 @pytest.fixture
-def page_with_screenshot(page: Page, request) -> Page:
+def page_with_screenshot(page: Page, request: pytest.FixtureRequest) -> Page:
     """UI-страница: при падении теста сохраняет скриншот."""
     yield page
     if request.node.rep_call.failed:

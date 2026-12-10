@@ -29,3 +29,12 @@ pytest tests/api -v           # API-тесты
 pytest tests/ui -v            # UI-тесты
 pytest --alluredir=allure-results
 allure serve allure-results   # отчёт Allure
+
+## Настройка
+
+API kinopoisk.dev требует ключ. Токен задаётся в файле `.env` в корне проекта
+(не попадает в репозиторий — исключён через `.gitignore`):
+   KP_TOKEN=ваш_ключ
+
+Шаблон — в `.env.example`. Ключ получается бесплатно на kinopoisk.dev
+в личном кабинете после регистрации.
